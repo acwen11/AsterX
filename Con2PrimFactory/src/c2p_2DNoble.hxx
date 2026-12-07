@@ -64,7 +64,8 @@ public:
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
   solve(const EOSType *eos_3p, prim_vars &pv, prim_vars &pv_seeds,
         cons_vars &cv, const CCTK_REAL alp, const vec<CCTK_REAL, 3> &beta,
-        const smat<CCTK_REAL, 3> &glo, c2p_report &rep) const;
+        const smat<CCTK_REAL, 3> &glo, c2p_report &rep,
+        bool reject_nonpositive_eps = false) const;
 
   /* Destructor */
   CCTK_HOST CCTK_DEVICE ~c2p_2DNoble();
@@ -104,7 +105,10 @@ CCTK_HOST
   soft_root_width_factor = fmax(CCTK_REAL(1.0), soft_root_width_factor_in);
 
   // Derived
-  GammaIdealFluid = eos_3p->gamma;
+  if constexpr (std::is_same_v<EOSType, EOSX::eos_3p_idealgas>)
+    GammaIdealFluid = eos_3p->gamma;
+  else
+    GammaIdealFluid = 0.0;
   Zmin = eos_3p->rgrho.min;
 }
 
@@ -284,7 +288,7 @@ CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
 c2p_2DNoble::solve(const EOSType *eos_3p, prim_vars &pv, prim_vars &pv_seeds,
                    cons_vars &cv, const CCTK_REAL alp,
                    const vec<CCTK_REAL, 3> &beta, const smat<CCTK_REAL, 3> &glo,
-                   c2p_report &rep) const {
+                   c2p_report &rep, bool reject_nonpositive_eps) const {
 
   // ROOTSTAT status = ROOTSTAT::SUCCESS;
   rep.iters = 0;
@@ -564,20 +568,16 @@ c2p_2DNoble::solve(const EOSType *eos_3p, prim_vars &pv, prim_vars &pv_seeds,
     return;
   }
 
-  // Error out if eps is negative or zero
-  if (pv.eps <= 0.0) {
-    // set status to eps is out of range
+  // Let the usual temperature floor repair non-positive eps unless the caller
+  // has an entropy-based fallback available.
+  if (reject_nonpositive_eps && pv.eps <= 0.0) {
     rep.set_range_eps(pv.eps);
     cv = cv_const;
     return;
   }
 
   // set to atmo if computed rho is below floor density
-  // and atmo obeys magnetic field limits
-  const CCTK_REAL b2_atm = calc_norm(pv.Bvec, glo);
-  if (pv.rho < atmo.rho_cut &&
-      (b2_atm / atmo.rho_atmo <= sigma_max &&
-       b2_atm / (2.0 * atmo.press_atmo) <= inv_beta_max)) {
+  if (pv.rho < atmo.rho_cut) {
     rep.set_atmo_set();
     atmo.set(pv, cv, glo);
     return;

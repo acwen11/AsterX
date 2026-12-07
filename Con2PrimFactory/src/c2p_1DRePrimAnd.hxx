@@ -18,7 +18,6 @@ namespace Con2PrimFactory {
 
 class c2p_1DRePrimAnd : public c2p {
 public:
-  CCTK_REAL GammaIdealFluid;
 
   template <typename EOSType>
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline c2p_1DRePrimAnd(
@@ -50,7 +49,6 @@ public:
     sigma_max = sigma_max_in;
     inv_beta_max = inv_beta_max_in;
 
-    GammaIdealFluid = eos_3p->gamma;
   }
 
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
@@ -63,7 +61,8 @@ public:
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline void
   solve(const EOSType *eos_3p, prim_vars &pv, cons_vars &cv,
         const CCTK_REAL alp, const vec<CCTK_REAL, 3> &beta,
-        const smat<CCTK_REAL, 3> &glo, c2p_report &rep) const {
+        const smat<CCTK_REAL, 3> &glo, c2p_report &rep,
+        bool reject_nonpositive_eps = false) const {
     rep.iters = 0;
     rep.adjust_cons = false;
     rep.set_atmo = false;
@@ -117,6 +116,13 @@ public:
     const CCTK_REAL Ye = fmin(fmax(eos_3p->rgye.min, Ye_raw), eos_3p->rgye.max);
     const bool ye_clipped =
         (Ye_raw < eos_3p->rgye.min) || (Ye_raw > eos_3p->rgye.max);
+
+    // A positive enthalpy lower bound requires eps_min > -1.
+    if ((!isfinite(eos_3p->rgeps.min)) || eos_3p->rgeps.min <= -1.0) {
+      rep.set_range_eps(eos_3p->rgeps.min);
+      cv = cv_const;
+      return;
+    }
 
     typename RePrimAnd::froot<EOSType>::cache cache{};
     RePrimAnd::froot<EOSType> f(
@@ -217,6 +223,26 @@ public:
       (void)f(mu);
     }
 
+    if ((!isfinite(cache.rho)) || cache.rho <= 0.0) {
+      rep.set_range_rho(cv.dens, cache.rho);
+      cv = cv_const;
+      return;
+    }
+
+    const auto rgeps = eos_3p->range_eps_from_rho_ye(cache.rho, cache.ye);
+    const bool eps_clipped =
+        cache.eps_raw < rgeps.min || cache.eps_raw > rgeps.max;
+
+    // Negative energy is valid only within the local EOS energy range.
+    const bool eps_invalid =
+        rgeps.min < 0.0 ? cache.eps_raw < rgeps.min : cache.eps_raw <= 0.0;
+    if ((!isfinite(cache.eps_raw)) ||
+        (reject_nonpositive_eps && eps_invalid)) {
+      rep.set_range_eps(cache.eps_raw);
+      cv = cv_const;
+      return;
+    }
+
     // ------------------------------------------------------------------
     // Use the EOS-consistent RePrimAnd cached primitives
     // ------------------------------------------------------------------
@@ -228,14 +254,8 @@ public:
 
     // If root-cache thermodynamics were clipped to EOS bounds, force
     // conservative recomputation for consistency with adjusted primitives.
-    if (ye_clipped) {
+    if (ye_clipped || eps_clipped) {
       rep.adjust_cons = true;
-    }
-    {
-      const auto rgeps = eos_3p->range_eps_from_rho_ye(pv.rho, pv.Ye);
-      if (cache.eps_raw < rgeps.min || cache.eps_raw > rgeps.max) {
-        rep.adjust_cons = true;
-      }
     }
 
     pv.temperature = eos_3p->temp_from_rho_eps_ye(pv.rho, pv.eps, pv.Ye);
@@ -289,6 +309,10 @@ public:
     }
 
     c2p::prims_floors_and_ceilings(eos_3p, pv, cv, alp, beta, glo, rep);
+    if (rep.failed()) {
+      cv = cv_const;
+      return;
+    }
 
     if (rep.adjust_cons) {
       cv.from_prim(pv, glo);

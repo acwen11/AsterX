@@ -15,7 +15,6 @@ namespace EOSX {
 
 template <class ColdEOS> class eos_3p_hybrid : public eos_3p {
 public:
-  CCTK_REAL gamma;            // dummy
   CCTK_REAL gamma_th, gm1_th; // thermal gamma and gamma-1
   range rgeps;                // eps range parameters (allows eps_min sentinel)
   ColdEOS *eos_c;             // cold EOS (polytrope or piecewise-polytrope)
@@ -211,6 +210,13 @@ public:
     return gm1_th * eps_th * pow(rho, CCTK_REAL(1.0) - gamma_th);
   }
 
+  CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL
+  kappa_from_rho_temp_ye(const CCTK_REAL rho, const CCTK_REAL temp,
+                         const CCTK_REAL ye) const {
+    printf("EOS: kappa from temperature not implemented for eos_3p_hybrid.\n");
+    return CCTK_REAL(0.0);
+  }
+
   //   eps_min >= 0  -> constant eps_min
   //   eps_min == -1 -> eps_min = eps_cold(rho)
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline eos_3p::range
@@ -229,4 +235,3 @@ public:
 } // namespace EOSX
 
 #endif
-

@@ -7,9 +7,6 @@ namespace Con2PrimFactory {
 
 class c2p_1DEntropy : public c2p {
 public:
-  /* Some attributes */
-  CCTK_REAL GammaIdealFluid;
-
   /* Constructor */
   template <typename EOSType>
   CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline c2p_1DEntropy(
@@ -90,9 +87,6 @@ CCTK_HOST CCTK_DEVICE
   use_press_atmo = use_pressure_atmo;
   soft_root_convergence = soft_root_conv;
   soft_root_width_factor = fmax(CCTK_REAL(1.0), soft_root_width_factor_in);
-
-  // Derived
-  GammaIdealFluid = eos_3p->gamma;
 }
 
 CCTK_HOST CCTK_DEVICE CCTK_ATTRIBUTE_ALWAYS_INLINE inline CCTK_REAL
@@ -351,38 +345,51 @@ c2p_1DEntropy::solve(const EOSType *eos_3p, prim_vars &pv, cons_vars &cv,
     return funcRoot_1DEntropy(Ssq, Bsq, BiSi, x, eos_3p, cv);
   };
 
-  // Important!
-  // Algo::brent terminates if the following accuracy is achieved
-  // abs(x - y) <= eps * min(abs(x), abs(y)),
-  // where x and y are the values of the bracket and
-  // eps = std::ldexp(1, -minbits) = 1 * 2^{-minbits}
-  // This should probably be changed in Algo::brent
-
-  // We want to set the tolerance to its correct parameter
+  // Algo::brent terminates once the bracket satisfies
+  //   abs(x - y) <= eps * min(abs(x), abs(y)),   eps = 2^{1-minbits}
+  // so express the requested tolerance in bits. The +1 accounts for the
+  // exponent offset, and reproduces the eps this code used to compute by hand.
   const CCTK_REAL log2 = std::log(2.0);
-  const CCTK_INT minbits = int(abs(std::log(tolerance)) / log2);
-  const CCTK_REAL tolerance_0 = std::ldexp(double(1.0), -minbits);
-  // Old code:
-  // const CCTK_INT minbits = std::numeric_limits<CCTK_REAL>::digits - 4;
+  const CCTK_INT minbits = int(abs(std::log(tolerance)) / log2) + 1;
   const CCTK_INT maxiters = maxIterations;
 
   const CCTK_REAL f_a0 = fn(a);
   const CCTK_REAL f_b0 = fn(b);
-  if ((!isfinite(f_a0)) || (!isfinite(f_b0)) || (f_a0 * f_b0 > 0.0)) {
+  // Sign test rather than f_a0*f_b0 > 0: the product can underflow to +0 for
+  // two tiny same-sign endpoints, which would slip past the guard and let
+  // brent run on an unbracketed interval. An exact zero endpoint is a root
+  // and stays accepted.
+  const bool not_bracketed = (!isfinite(f_a0)) || (!isfinite(f_b0)) ||
+                             ((f_a0 > 0.0) && (f_b0 > 0.0)) ||
+                             ((f_a0 < 0.0) && (f_b0 < 0.0));
+  if (not_bracketed) {
+    // The root is not bracketed on [a, b]. Algo::brent asserts fa*fb <= 0,
+    // and on GPU that assert is a device-side abort which terminates the
+    // whole job, so it must not be entered. Report the bracketing failure
+    // and let the caller fall back, as c2p_1DRePrimAnd_rootfinder does.
     status = ROOTSTAT::NOT_BRACKETED;
+    rep.set_root_bracket();
+    cv = cv_const;
+    return;
   }
 
-  auto result = Algo::brent(fn, a, b, minbits, maxiters, rep.iters);
+  bool root_failed;
+  auto result =
+      Algo::brent(fn, a, b, minbits, maxiters, rep.iters, root_failed);
 
   CCTK_REAL xEntropy_Sol = 0.5 * (result.first + result.second);
+  if (!std::isfinite(xEntropy_Sol)) {
+    rep.set_root_conv();
+    cv = cv_const;
+    return;
+  }
 
   xEntropyToPrim(xEntropy_Sol, Ssq, Bsq, BiSi, eos_3p, pv, cv, gup, glo);
 
   // Check solution and calculate primitives
   //  if (rep.iters < maxiters && abs(fn(xEntropy_Sol)) < tolerance) {
   /*
-  if (abs(result.first - result.second) <=
-      tolerance_0 * min(abs(result.first), abs(result.second))) {
+  if (!root_failed) {
     rep.status = c2p_report::SUCCESS;
     status = ROOTSTAT::SUCCESS;
   } else {
@@ -401,9 +408,7 @@ c2p_1DEntropy::solve(const EOSType *eos_3p, prim_vars &pv, cons_vars &cv,
   }
 
   const CCTK_REAL root_width = abs(result.first - result.second);
-  const CCTK_REAL strict_width_tol =
-      tolerance_0 * min(abs(result.first), abs(result.second));
-  if (root_width > strict_width_tol) {
+  if (root_failed) {
     bool accept_soft = false;
     if (soft_root_convergence) {
       const CCTK_REAL scale =
@@ -429,17 +434,17 @@ c2p_1DEntropy::solve(const EOSType *eos_3p, prim_vars &pv, cons_vars &cv,
   }
 
   // set to atmo if computed rho is below floor density
-  // and atmo obeys magnetic field limits
-  const CCTK_REAL b2_atm = calc_norm(pv.Bvec, glo);
-  if (pv.rho < atmo.rho_cut &&
-      (b2_atm / atmo.rho_atmo <= sigma_max &&
-       b2_atm / (2.0 * atmo.press_atmo) <= inv_beta_max)) {
+  if (pv.rho < atmo.rho_cut) {
     rep.set_atmo_set();
     atmo.set(pv, cv, glo);
     return;
   }
 
   c2p::prims_floors_and_ceilings(eos_3p, pv, cv, alp, beta, glo, rep);
+  if (rep.failed()) {
+    cv = cv_const;
+    return;
+  }
 
   // Recompute cons if prims have been adjusted
   if (rep.adjust_cons) {
