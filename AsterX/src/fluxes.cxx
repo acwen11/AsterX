@@ -15,6 +15,7 @@
 #include <cmath>
 
 #include "aster_utils.hxx"
+#include "atmo_global.hxx"
 #include "eigenvalues.hxx"
 #include "fluxes.hxx"
 #include "reconstruct.hxx"
@@ -25,6 +26,7 @@ using namespace std;
 using namespace Loop;
 using namespace Arith;
 using namespace EOSX;
+using namespace Con2PrimFactory;
 using namespace ReconX;
 using namespace AsterUtils;
 
@@ -43,6 +45,15 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
               const flux_t fluxtype) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_Fluxes;
   DECLARE_CCTK_PARAMETERS;
+
+  const auto eos_1p_poly = global_eos_1p_poly;
+  const auto eos_1p_pwpoly = global_eos_1p_pwpoly;
+  const void *eos_cold = eos_1p_pwpoly
+                            ? static_cast<const void *>(eos_1p_pwpoly)
+                            : eos_1p_poly;
+  atmosphere atmo_const{};
+  const bool use_atmo_const =
+      get_global_atmo(eos_cold, eos_3p, atmo_const);
 
   switch (reconstruction) {
   case reconstruction_t::Godunov:
@@ -223,7 +234,7 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
     vec<CCTK_REAL, 2> temp_rc;
 
     // Setting up atmosphere for two neighboring cell centers
-    vec<CCTK_REAL, 2> r_atm;
+    vec<CCTK_REAL, 2> r_atm{0.0, 0.0};
     vec<CCTK_REAL, 2> r2_atm = {0.0, 0.0};
     vec<CCTK_REAL, 2> rho_atm;
     vec<CCTK_REAL, 2> rho_cut;
@@ -232,69 +243,38 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
     // vec<CCTK_REAL, 2> temp_atm;
 
     // Get coordinates at neighboring cell centers
-    for (int ii = 0; ii < 3; ii++) {
-      r2_atm(0) += (p.X[ii] - (ii == dir_i) * 0.5 * (p.DX[dir_i])) *
-                   (p.X[ii] - (ii == dir_i) * 0.5 * (p.DX[dir_i]));
-      r2_atm(1) += (p.X[ii] + (ii == dir_i) * 0.5 * (p.DX[dir_i])) *
-                   (p.X[ii] + (ii == dir_i) * 0.5 * (p.DX[dir_i]));
+    if (!use_atmo_const) {
+      for (int ii = 0; ii < 3; ii++) {
+        r2_atm(0) += (p.X[ii] - (ii == dir_i) * 0.5 * (p.DX[dir_i])) *
+                     (p.X[ii] - (ii == dir_i) * 0.5 * (p.DX[dir_i]));
+        r2_atm(1) += (p.X[ii] + (ii == dir_i) * 0.5 * (p.DX[dir_i])) *
+                     (p.X[ii] + (ii == dir_i) * 0.5 * (p.DX[dir_i]));
+      }
+      r_atm(0) = sqrt(r2_atm(0));
+      r_atm(1) = sqrt(r2_atm(1));
     }
-    r_atm(0) = sqrt(r2_atm(0));
-    r_atm(1) = sqrt(r2_atm(1));
 
-    // Grading rho
-    rho_atm(0) = (r_atm(0) > r_atmo)
-                     ? (rho_abs_min * pow((r_atmo / r_atm(0)), n_rho_atmo))
-                     : rho_abs_min;
-    rho_atm(0) = std::max(eos_3p->rgrho.min, rho_atm(0));
-    rho_cut(0) = rho_atm(0) * recon_thresh;
-
-    rho_atm(1) = (r_atm(1) > r_atmo)
-                     ? (rho_abs_min * pow((r_atmo / r_atm(1)), n_rho_atmo))
-                     : rho_abs_min;
-    rho_atm(1) = std::max(eos_3p->rgrho.min, rho_atm(1));
-    rho_cut(1) = rho_atm(1) * recon_thresh;
-
-    // Grading temperature or pressure
-    // if (use_press_atmo) {
-    //   press_atm(0) = (r_atm(0) > r_atmo)
-    //                      ? (p_atmo * pow(r_atmo / r_atm(0), n_press_atmo))
-    //                      : p_atmo;
-    //   press_atm(0) = std::max(eos_3p->press_from_rho_temp_ye(
-    //                               rho_atm(0), eos_3p->rgtemp.min, Ye_atmo),
-    //                           press_atm(0));
-    //   press_atm(1) = (r_atm(1) > r_atmo)
-    //                      ? (p_atmo * pow(r_atmo / r_atm(1), n_press_atmo))
-    //                      : p_atmo;
-    //   press_atm(1) = std::max(eos_3p->press_from_rho_temp_ye(
-    //                               rho_atm(1), eos_3p->rgtemp.min, Ye_atmo),
-    //                           press_atm(1));
-    //   eps_atm(0) =
-    //       eos_3p->eps_from_rho_press_ye(rho_atm(0), press_atm(0), Ye_atmo);
-    //   eps_atm(1) =
-    //       eos_3p->eps_from_rho_press_ye(rho_atm(1), press_atm(1), Ye_atmo);
-    //   temp_atm(0) =
-    //       eos_3p->temp_from_rho_eps_ye(rho_atm(0), eps_atm(0), Ye_atmo);
-    //   temp_atm(1) =
-    //       eos_3p->temp_from_rho_eps_ye(rho_atm(1), eps_atm(1), Ye_atmo);
-    // } else {
-    //   temp_atm(0) = (r_atm(0) > r_atmo)
-    //                     ? (t_atmo * pow(r_atmo / r_atm(0), n_temp_atmo))
-    //                     : t_atmo;
-    //   temp_atm(0) = std::max(eos_3p->rgtemp.min, temp_atm(0));
-
-    //   temp_atm(1) = (r_atm(1) > r_atmo)
-    //                     ? (t_atmo * pow(r_atmo / r_atm(1), n_temp_atmo))
-    //                     : t_atmo;
-    //   temp_atm(1) = std::max(eos_3p->rgtemp.min, temp_atm(1));
-    //   press_atm(0) =
-    //       eos_3p->press_from_rho_temp_ye(rho_atm(0), temp_atm(0), Ye_atmo);
-    //   press_atm(1) =
-    //       eos_3p->press_from_rho_temp_ye(rho_atm(1), temp_atm(1), Ye_atmo);
-    //   eps_atm(0) =
-    //       eos_3p->eps_from_rho_temp_ye(rho_atm(0), temp_atm(0), Ye_atmo);
-    //   eps_atm(1) =
-    //       eos_3p->eps_from_rho_temp_ye(rho_atm(1), temp_atm(1), Ye_atmo);
-    // }
+    // Evaluate the atmosphere at each neighboring cell center.
+    for (int f = 0; f < 2; ++f) {
+      atmosphere atmo{};
+      if (use_atmo_const) {
+        atmo = atmo_const;
+      } else if (eos_1p_pwpoly) {
+        atmo = make_atmo(
+            eos_1p_pwpoly, eos_3p, r_atm(f), rho_abs_min, p_atmo,
+            t_atmo, Ye_atmo, r_atmo, n_rho_atmo, n_press_atmo,
+            n_temp_atmo, atmo_tol, thermal_eos_atmo, use_press_atmo,
+            Ye_atmo_beq);
+      } else {
+        atmo = make_atmo(
+            eos_1p_poly, eos_3p, r_atm(f), rho_abs_min, p_atmo,
+            t_atmo, Ye_atmo, r_atmo, n_rho_atmo, n_press_atmo,
+            n_temp_atmo, atmo_tol, thermal_eos_atmo, use_press_atmo,
+            Ye_atmo_beq);
+      }
+      rho_atm(f) = atmo.rho_atmo;
+      rho_cut(f) = rho_atm(f) * recon_thresh;
+    }
     // End atmosphere
 
     // Check shock detection flag
@@ -308,11 +288,19 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
       // Reconstruct temperature
       temp_rc = reconstruct_pt(temperature, p, false, false);
 
-      // Use lower-order if reconstructed rho, entropy, Ye or T is <= 0
-      if ((rho_rc(0) <= rho_cut(0)) || (entropy_rc(0) <= 0.0) ||
-          (Ye_rc(0) <= 0.0) || (temp_rc(0) <= 0.0) ||
-          (rho_rc(1) <= rho_cut(1)) || (entropy_rc(1) <= 0.0) ||
-          (Ye_rc(1) <= 0.0) || (temp_rc(1) <= 0.0) || useLO) {
+      const auto invalid_face = [&](const int f) {
+        if (!istab)
+          return rho_rc(f) <= rho_cut(f) || entropy_rc(f) <= 0.0 ||
+                 Ye_rc(f) <= 0.0 || temp_rc(f) <= 0.0;
+
+        return rho_rc(f) <= rho_cut(f) ||
+               !eos_3p->rgrho.contains(rho_rc(f)) ||
+               !isfinite(entropy_rc(f)) ||
+               !eos_3p->rgye.contains(Ye_rc(f)) ||
+               !eos_3p->rgtemp.contains(temp_rc(f));
+      };
+
+      if (invalid_face(0) || invalid_face(1) || useLO) {
 
         useLO = true;
 
@@ -351,11 +339,26 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
       // Reconstruct pressure
       press_rc = reconstruct_pt(press, p, false, true);
 
-      // Use lower-order if reconstructed rho, entropy, Ye or press is <= 0
-      if ((rho_rc(0) <= rho_cut(0)) || (entropy_rc(0) <= 0.0) ||
-          (Ye_rc(0) <= 0.0) || (press_rc(0) <= 0.0) ||
-          (rho_rc(1) <= rho_cut(1)) || (entropy_rc(1) <= 0.0) ||
-          (Ye_rc(1) <= 0.0) || (press_rc(1) <= 0.0) || useLO) {
+      const auto invalid_face = [&](const int f) {
+        if (!istab)
+          return rho_rc(f) <= rho_cut(f) || entropy_rc(f) <= 0.0 ||
+                 Ye_rc(f) <= 0.0 || press_rc(f) <= 0.0;
+
+        if (rho_rc(f) <= rho_cut(f) ||
+            !eos_3p->rgrho.contains(rho_rc(f)) ||
+            !isfinite(entropy_rc(f)) ||
+            !eos_3p->rgye.contains(Ye_rc(f)) ||
+            !isfinite(press_rc(f)))
+          return true;
+
+        const CCTK_REAL eps_face = eos_3p->eps_from_rho_press_ye(
+            rho_rc(f), press_rc(f), Ye_rc(f));
+        const auto eps_range =
+            eos_3p->range_eps_from_rho_ye(rho_rc(f), Ye_rc(f));
+        return !eps_range.contains(eps_face);
+      };
+
+      if (invalid_face(0) || invalid_face(1) || useLO) {
 
         useLO = true;
 
@@ -382,12 +385,10 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
       }
       // End lower-order
 
-      // Compute eps_rc and temp_rc using lambdas
+      // Compute eps_rc
       for (int f = 0; f < 2; ++f) {
         eps_rc(f) =
             eos_3p->eps_from_rho_press_ye(rho_rc(f), press_rc(f), Ye_rc(f));
-        temp_rc(f) =
-            eos_3p->temp_from_rho_eps_ye(rho_rc(f), eps_rc(f), Ye_rc(f));
       }
     }
 
@@ -582,13 +583,12 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
     const vec<CCTK_REAL, 2> B_rc{Bs_rc(dir_i)};
     const vec<CCTK_REAL, 2> vtilde_rc{vtildes_rc(dir_i)};
 
-    // TODO: Compute pressure based on user-specified EOS.
-    // Currently, computing press for classical ideal gas from reconstructed
-    // vars
-
     const vec<CCTK_REAL, 2> cs2_rc([&](int f) ARITH_INLINE {
-      return eos_3p->csnd_from_rho_temp_ye(rho_rc(f), temp_rc(f), Ye_rc(f)) *
-             eos_3p->csnd_from_rho_temp_ye(rho_rc(f), temp_rc(f), Ye_rc(f));
+      const CCTK_REAL csound =
+          reconstruct_with_temperature
+              ? eos_3p->csnd_from_rho_temp_ye(rho_rc(f), temp_rc(f), Ye_rc(f))
+              : eos_3p->csnd_from_rho_eps_ye(rho_rc(f), eps_rc(f), Ye_rc(f));
+      return csound * csound;
     });
 
     const vec<CCTK_REAL, 2> h_rc([&](int f) ARITH_INLINE {
