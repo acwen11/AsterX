@@ -153,10 +153,6 @@ BOOLEAN shock_recon_fallback "Use low order reconstruction method when shocks ar
 {
 } no
 
-BOOLEAN shock_Bstag_fallback "In HO FV scheme, use low order Bstag when shocks are detected?" STEERABLE=always
-{
-} no
-
 CCTK_INT n_dBstagpv_iters "Number of times to iteratively correct dBstag point value" STEERABLE=always
 {
   1:* :: "1 = only calculate from <dBstag>, greater = use Taylor expansion"

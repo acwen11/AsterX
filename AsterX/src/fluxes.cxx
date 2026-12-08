@@ -401,7 +401,7 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
 
     // Assign the value for the primary direction
     CCTK_REAL dBstagL;
-    if (flag && shock_Bstag_fallback)
+    if (flag && use_ho_fv)
       dBstagL = gf_dBstag_fas(dir_i)(p.I); // use avg. dBstag if LO flag is used to ensure div(B) = 0 in flux stencil.
     else
       dBstagL = gf_dBstags(dir_i)(p.I);
@@ -759,7 +759,7 @@ void CalcFlux(CCTK_ARGUMENTS, EOSType *eos_3p, const rec_var_t rec_var,
 
       // Assign the value for the primary direction
       CCTK_REAL dBstagL;
-      if (flag && shock_Bstag_fallback)
+      if (flag && use_ho_fv)
         dBstagL = gf_dBstag_fas(dir_i)(p.I); // use avg. dBstag if LO flag is used to ensure div(B) = 0 in flux stencil.
       else
         dBstagL = gf_dBstags(dir_i)(p.I);

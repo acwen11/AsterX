@@ -310,7 +310,6 @@ extern "C" void AsterX_DecdBstagIter(CCTK_ARGUMENTS) {
 }
 /* End Point Value dBstag Calculation */
 
-// Fall back to 2nd order interpolation from faces to cell centers if requested
 extern "C" void AsterX_ComputedBFromdBstag(CCTK_ARGUMENTS) {
   DECLARE_CCTK_ARGUMENTSX_AsterX_ComputedBFromdBstag;
   DECLARE_CCTK_PARAMETERS;
@@ -321,11 +320,9 @@ extern "C" void AsterX_ComputedBFromdBstag(CCTK_ARGUMENTS) {
       [=] CCTK_DEVICE(const PointDesc &p) CCTK_ATTRIBUTE_ALWAYS_INLINE {
         /* Interpolation of staggered B components to cell center
          */
-        const int ordL =
-            ((LOflag(p.I) > 0.0) && shock_Bstag_fallback) ? 2 : interp_order;
-        dBx(p.I) = calc_avg_f2c(dBx_stag, p, 0, ordL);
-        dBy(p.I) = calc_avg_f2c(dBy_stag, p, 1, ordL);
-        dBz(p.I) = calc_avg_f2c(dBz_stag, p, 2, ordL);
+        dBx(p.I) = calc_avg_f2c(dBx_stag, p, 0, interp_order);
+        dBy(p.I) = calc_avg_f2c(dBy_stag, p, 1, interp_order);
+        dBz(p.I) = calc_avg_f2c(dBz_stag, p, 2, interp_order);
       });
 }
 
