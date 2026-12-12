@@ -588,7 +588,8 @@ SCHEDULE AsterX_FreezeEvolutionRHS IN ODESolvers_RHS
 
 if(!freeze_evolution) {
 
-SCHEDULE GROUP AsterX_RHSGroup IN ODESolvers_RHS
+# Order matters here, since AsterX RHS now overwrites Tmunu
+SCHEDULE GROUP AsterX_RHSGroup IN ODESolvers_RHS AFTER Z4c_RHSGroup
 {
 } "Calculate AsterX RHS"
 

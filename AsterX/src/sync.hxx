@@ -27,6 +27,9 @@ bool full_cascade();
 // restrict="no" group (IGr) is restricted too.
 void RestrictFromAlignedChildren(const std::vector<int> &groups);
 
+// Helper for CarpetX::sync
+void SyncAll(const std::vector<int> &groups);
+
 // Same-level ghost exchange (plus outer boundary conditions) of `groups` on
 // every active level. No prolongation.
 void SyncGhostsOnly(const std::vector<int> &groups);

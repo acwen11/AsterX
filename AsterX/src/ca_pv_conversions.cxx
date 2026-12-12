@@ -7,8 +7,9 @@
 #include "aster_utils.hxx"
 #include "prim2con.hxx"
 #include "setup_eos.hxx"
+#include "sync.hxx"
 
-#include "../../../CarpetX/CarpetX/src/schedule.hxx"
+#include <carpetx.hxx>
 
 namespace AsterX {
 using namespace Loop;
@@ -228,10 +229,7 @@ extern "C" void AsterX_DecConsIter(CCTK_ARGUMENTS) {
     static const std::vector<int> groups = {
         CCTK_GroupIndex("AsterX::cons_vector_pv")};
 
-    if (use_subcycling)
-      SyncGroupsByDirISubcycling(cctkGH, groups.size(), groups.data(), nullptr);
-    else
-      SyncGroupsByDirI(cctkGH, groups.size(), groups.data(), nullptr);
+    SyncAll(groups);
   }
 }
 /* END ITERATIVE POINT VALUED CONSERVATIVE VECTOR CALCULATION */

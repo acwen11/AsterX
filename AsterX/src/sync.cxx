@@ -46,6 +46,11 @@ void SyncGhostsOnly(const std::vector<int> &groups) {
   CarpetX::apply_outer_boundary(CarpetX::active_window(), gis);
 }
 
+void SyncAll(const std::vector<int> &groups) {
+  const std::vector<CarpetX::gi_t> gis = group_indices(groups);
+  CarpetX::sync(CarpetX::active_window(), gis);
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 
 extern "C" void AsterX_Sync(CCTK_ARGUMENTS) {
@@ -207,7 +212,7 @@ extern "C" void AsterX_CommdB(CCTK_ARGUMENTS) {
 extern "C" void AsterX_CommConsCA(CCTK_ARGUMENTS) {
   static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::cons_vector")};
 
-  SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
+  SyncGhostsOnly(groups);
 }
 
 } // namespace AsterX

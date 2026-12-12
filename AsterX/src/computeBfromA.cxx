@@ -7,8 +7,9 @@
 #include <array>
 
 #include "aster_utils.hxx"
+#include "sync.hxx"
 
-#include "../../../CarpetX/CarpetX/src/schedule.hxx"
+#include <carpetx.hxx>
 
 struct metric {
   CCTK_REAL gxx, gxy, gxz, gyy, gyz, gzz;
@@ -263,7 +264,7 @@ extern "C" void AsterX_CommIndicator(CCTK_ARGUMENTS) {
   static const std::vector<int> groups = {CCTK_GroupIndex("AsterX::a_xface"),
                                           CCTK_GroupIndex("AsterX::a_yface"),
                                           CCTK_GroupIndex("AsterX::a_zface")};
-  SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
+  SyncGhostsOnly(groups);
 }
 
 extern "C" void AsterX_SetdBstagIter(CCTK_ARGUMENTS) {
@@ -305,7 +306,7 @@ extern "C" void AsterX_DecdBstagIter(CCTK_ARGUMENTS) {
         CCTK_GroupIndex("AsterX::dBx_stag"),
         CCTK_GroupIndex("AsterX::dBy_stag"),
         CCTK_GroupIndex("AsterX::dBz_stag")};
-    SyncGroupsByDirIGhostOnly(cctkGH, groups.size(), groups.data(), nullptr);
+    SyncGhostsOnly(groups);
   }
 }
 /* End Point Value dBstag Calculation */

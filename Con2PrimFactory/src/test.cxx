@@ -315,6 +315,7 @@ void test_cons(const EOSType &eos) {
   const smat<CCTK_REAL, 3> g{1.2, 0.0, 0.0, 1.1, 0.0, 0.9};
   const CCTK_REAL sqrt_detg = sqrt(calc_det(g));
   const CCTK_REAL tauFluid_atmo = 1.0e-15;
+  bool write_back = false;
 
   // Physical states, including negative table eps, must remain unchanged.
   for (CCTK_REAL rho : {3.0e-4, 3.0e-3})
@@ -332,7 +333,7 @@ void test_cons(const EOSType &eos) {
             cons_vars cv_in;
             cv_in.from_prim(pv, g);
             cons_vars cv = cv_in;
-            c2p_test.cons_floors_and_ceilings(&eos, cv, g, tauFluid_atmo);
+            c2p_test.cons_floors_and_ceilings(&eos, cv, g, tauFluid_atmo, write_back);
             if (cv.tau != cv_in.tau)
               CCTK_ERROR("Conservative test: valid energy was modified");
             check_cons(cv, cv_in);
@@ -362,7 +363,7 @@ void test_cons(const EOSType &eos) {
           if (offset < 0.0)
             expected.tau =
                 tau_mag + dens * rgeps.min + sqrt_detg * tauFluid_atmo;
-          c2p_test.cons_floors_and_ceilings(&eos, cv, g, tauFluid_atmo);
+          c2p_test.cons_floors_and_ceilings(&eos, cv, g, tauFluid_atmo, write_back);
           if (offset >= 0.0 && cv.tau != cv_in.tau)
             CCTK_ERROR("Conservative test: energy at or above bound changed");
           check_cons(cv, expected);
@@ -374,7 +375,7 @@ void test_cons(const EOSType &eos) {
     const cons_vars cv_in{dens, {0.0, 0.0, 0.0}, -1.0, 0.0, 0.0,
                           {0.0, 0.0, 0.0}};
     cons_vars cv = cv_in;
-    c2p_test.cons_floors_and_ceilings(&eos, cv, g, tauFluid_atmo);
+    c2p_test.cons_floors_and_ceilings(&eos, cv, g, tauFluid_atmo, write_back);
     check_cons(cv, cv_in);
   }
 
@@ -383,7 +384,7 @@ void test_cons(const EOSType &eos) {
                         std::numeric_limits<CCTK_REAL>::infinity(),
                         -std::numeric_limits<CCTK_REAL>::infinity()}) {
     cons_vars cv{1.0, {0.0, 0.0, 0.0}, tau, 0.3, 0.0, {0.0, 0.0, 0.0}};
-    c2p_test.cons_floors_and_ceilings(&eos, cv, g, tauFluid_atmo);
+    c2p_test.cons_floors_and_ceilings(&eos, cv, g, tauFluid_atmo, write_back);
     if (!(std::isnan(tau) ? std::isnan(cv.tau) : cv.tau == tau))
       CCTK_ERROR("Conservative test: non-finite energy was overwritten");
     cv.tau = 0.0;
@@ -394,7 +395,7 @@ void test_cons(const EOSType &eos) {
 
   // The momentum cap enforces |S| <= D + tau.
   cons_vars cv{1.0, {10.0, 0.0, 0.0}, 1.0, 0.3, 0.0, {0.0, 0.0, 0.0}};
-  c2p_test.cons_floors_and_ceilings(&eos, cv, g, tauFluid_atmo);
+  c2p_test.cons_floors_and_ceilings(&eos, cv, g, tauFluid_atmo, write_back);
   const cons_vars expected{1.0, {2.0 * sqrt(g(0, 0)), 0.0, 0.0}, 1.0,
                            0.3, 0.0, {0.0, 0.0, 0.0}};
   check_cons(cv, expected);
